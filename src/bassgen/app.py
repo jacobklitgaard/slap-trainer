@@ -2,7 +2,8 @@ import random
 
 import streamlit as st
 
-from bassgen.audio import MAX_BPM, MIN_BPM, load_samples, render
+from bassgen.audio import MAX_BPM, MIN_BPM, DrumTrack, load_drums, load_samples, render
+from bassgen.drums import DRUM_BEATS
 from bassgen.generator import MAX_BARS, ROOT_FRET, TEMPLATES, generate
 from bassgen.tab import render_tab
 
@@ -19,6 +20,11 @@ def get_samples():
     return load_samples()
 
 
+@st.cache_resource
+def get_drums():
+    return load_drums()
+
+
 st.set_page_config(page_title="Slap Rhythm Trainer", page_icon="🎸")
 st.title("Slap Rhythm Trainer")
 
@@ -32,6 +38,8 @@ with st.sidebar:
     level = st.select_slider("Difficulty", options=sorted(TEMPLATES), value=2)
     bpm = st.slider("Tempo (BPM)", MIN_BPM, MAX_BPM, 90)
     metronome = st.checkbox("Metronome", value=True)
+    drums_on = st.checkbox("Drums")
+    beat = st.selectbox("Beat", list(DRUM_BEATS), disabled=not drums_on)
     st.number_input("Seed", min_value=0, max_value=SEED_LIMIT - 1, step=1, key="seed")
     st.button("New pattern", on_click=new_seed)
 
@@ -48,6 +56,7 @@ st.code(render_tab(pattern), language=None)
 
 try:
     samples = get_samples()
-    st.audio(render(pattern, bpm, samples, metronome), format="audio/wav")
+    track = DrumTrack(get_drums(), beat) if drums_on else None
+    st.audio(render(pattern, bpm, samples, metronome, track), format="audio/wav")
 except (FileNotFoundError, ValueError) as error:
     st.warning(f"Audio unavailable: {error}")

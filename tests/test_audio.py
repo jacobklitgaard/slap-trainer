@@ -7,7 +7,9 @@ import pytest
 
 from bassgen.audio import (
     SAMPLE_RATE,
+    DrumTrack,
     Samples,
+    load_drums,
     load_samples,
     load_wav,
     pitch_shift,
@@ -72,3 +74,33 @@ def test_empty_pattern_without_metronome_is_silent(samples: Samples):
 def test_render_rejects_bad_tempo(samples: Samples, bpm: int):
     with pytest.raises(ValueError):
         render(Pattern(bars=1, hits=()), bpm, samples)
+
+
+@pytest.fixture
+def kit() -> dict[str, np.ndarray]:
+    return {"kick": sine(60, 0.2), "snare": sine(200, 0.1), "hihat": sine(8000, 0.05)}
+
+
+def test_load_drums_reads_the_three_files(tmp_path: Path):
+    for name in ("kick", "snare", "hihat"):
+        (tmp_path / f"{name}.wav").write_bytes(to_wav_bytes(sine(100, 0.1)))
+    assert set(load_drums(tmp_path)) == {"kick", "snare", "hihat"}
+
+
+def test_drums_play_from_the_first_step(samples: Samples, kit: dict):
+    pattern = Pattern(bars=1, hits=())
+    wav = render(pattern, 120, samples, metronome=False, drums=DrumTrack(kit, "Rock"))
+    audio = decode(wav)
+    assert np.abs(audio[:200]).max() > 0.01  # kick on step 0
+
+
+def test_drums_do_not_change_the_length(samples: Samples, kit: dict):
+    pattern = Pattern(bars=2, hits=())
+    plain = decode(render(pattern, 100, samples))
+    with_drums = decode(render(pattern, 100, samples, drums=DrumTrack(kit, "Funk")))
+    assert len(with_drums) == len(plain)
+
+
+def test_unknown_beat_is_rejected(samples: Samples, kit: dict):
+    with pytest.raises(ValueError):
+        render(Pattern(bars=1, hits=()), 100, samples, drums=DrumTrack(kit, "Polka"))

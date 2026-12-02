@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
+from bassgen.drums import DRUM_NAMES, drum_hits
 from bassgen.model import STEPS_PER_BAR, Hit, Pattern, Stroke, midi_note
 
 SAMPLE_RATE = 44100
@@ -19,6 +20,15 @@ MIN_BPM, MAX_BPM = 40, 240
 MAX_SHIFT = 12  # largest pitch shift in semitones
 TAIL_SECONDS = 1.0  # room for the last note to ring out
 PEAK = 0.9
+
+DRUMS_DIR = SAMPLES_DIR / "drums"
+DRUM_GAIN = {"kick": 0.8, "snare": 0.7, "hihat": 0.4}
+
+
+@dataclass(frozen=True)
+class DrumTrack:
+    kit: dict[str, np.ndarray]  # drum name -> sample
+    beat: str  # a key in DRUM_BEATS
 
 
 @dataclass(frozen=True)
@@ -49,6 +59,10 @@ def load_samples(directory: Path = SAMPLES_DIR) -> Samples:
         pop=load_wav(directory / POP_FILE),
         ghost=load_wav(directory / GHOST_FILE),
     )
+
+
+def load_drums(directory: Path = DRUMS_DIR) -> dict[str, np.ndarray]:
+    return {name: load_wav(directory / f"{name}.wav") for name in DRUM_NAMES}
 
 
 def pitch_shift(sample: np.ndarray, semitones: int) -> np.ndarray:
@@ -85,7 +99,11 @@ def mix_in(buffer: np.ndarray, sound: np.ndarray, start: int, gain: float) -> No
 
 
 def render(
-    pattern: Pattern, bpm: int, samples: Samples, metronome: bool = True
+    pattern: Pattern,
+    bpm: int,
+    samples: Samples,
+    metronome: bool = True,
+    drums: DrumTrack | None = None,
 ) -> bytes:
     """Mix the pattern into a 16-bit mono WAV and return the file's bytes."""
     if not MIN_BPM <= bpm <= MAX_BPM:
@@ -99,6 +117,11 @@ def render(
         for step in range(0, pattern.total_steps, 4):
             accent = step % STEPS_PER_BAR == 0
             mix_in(buffer, click(accent), round(step * step_samples), 0.25)
+
+    if drums is not None:
+        for name, step in drum_hits(drums.beat, pattern.bars):
+            gain = DRUM_GAIN[name]
+            mix_in(buffer, drums.kit[name], round(step * step_samples), gain)
 
     for hit in pattern.hits:
         gain = 0.6 if hit.stroke is Stroke.GHOST else 0.9
