@@ -1,5 +1,4 @@
-from bassgen.generator import bar_hits, generate
-from bassgen.model import Pattern
+from bassgen.model import Hit, Pattern, Stroke
 from bassgen.tab import render_tab
 
 EXPECTED = (
@@ -12,20 +11,36 @@ EXPECTED = (
 )
 
 
-def test_renders_the_known_example():
-    pattern = Pattern(bars=1, hits=tuple(bar_hits("T-xTP-x-T-xP-xa-", 0, 0)))
+def hits_from(template: str, root: int = 0) -> tuple[Hit, ...]:
+    """Fixed hits for the tab tests: T on E, P on D, x on A, a = thumb a minor third up."""
+    hits = []
+    for step, char in enumerate(template):
+        if char == "T":
+            hits.append(Hit(step, Stroke.THUMB, 0, root))
+        elif char == "P":
+            hits.append(Hit(step, Stroke.POP, 2, root + 2))
+        elif char == "x":
+            hits.append(Hit(step, Stroke.GHOST, 1, 0))
+        elif char == "a":
+            hits.append(Hit(step, Stroke.THUMB, 0, root + 3))
+    return tuple(hits)
+
+
+def test_render_tab_one_bar():
+    pattern = Pattern(bars=1, hits=hits_from("T-xTP-x-T-xP-xa-"))
     assert render_tab(pattern) == EXPECTED
 
 
 def test_empty_pattern_is_all_rests():
-    tab = render_tab(Pattern(bars=1, hits=()))
-    assert "x" not in tab.splitlines()[2:]
-    assert tab.splitlines()[-1] == "E |----------------|"
+    lines = render_tab(Pattern(bars=1, hits=())).splitlines()
+    assert lines[1] == "   " + "-" * 16
+    assert all(set(line.split("|")[1]) == {"-"} for line in lines[2:])
 
 
-def test_string_lines_stay_aligned_with_two_digit_frets():
-    tab = render_tab(generate("B", 4, 3, seed=1))  # B giver bånd 10
-    string_rows = [
-        line for line in tab.splitlines() if line[:2] in ("G ", "D ", "A ", "E ")
-    ]
-    assert len({len(line) for line in string_rows[:4]}) == 1
+def test_two_digit_frets_keep_the_columns_aligned():
+    pattern = Pattern(bars=1, hits=hits_from("T-xTP-x-T-xP-xa-", root=7))
+    lines = render_tab(pattern).splitlines()
+    string_rows, strokes = lines[2:], lines[1]
+    assert len({len(row) for row in string_rows}) == 1  # every string row equally long
+    assert len(strokes) + 1 == len(string_rows[0])  # strokes row has no closing bar
+    assert "10" in lines[-1]  # the minor third above B is fret 10

@@ -6,12 +6,15 @@ import numpy as np
 import pytest
 
 from bassgen.audio import (
+    GHOST_FILES,
+    NOTE_NAMES,
     SAMPLE_RATE,
     DrumTrack,
     Samples,
     load_drums,
     load_samples,
     load_wav,
+    nearest_sample,
     pitch_shift,
     render,
     to_wav_bytes,
@@ -26,7 +29,9 @@ def sine(freq: float, seconds: float) -> np.ndarray:
 
 @pytest.fixture
 def samples() -> Samples:
-    return Samples(thumb=sine(41, 0.3), pop=sine(82, 0.2), ghost=sine(200, 0.05))
+    return Samples(
+        thumb={28: sine(41, 0.3)}, pop={40: sine(82, 0.2)}, ghost=(sine(200, 0.05),)
+    )
 
 
 def decode(wav_bytes: bytes) -> np.ndarray:
@@ -35,11 +40,33 @@ def decode(wav_bytes: bytes) -> np.ndarray:
     return np.frombuffer(raw, dtype="<i2") / 32768
 
 
-def test_load_samples_reads_the_three_files(tmp_path: Path):
-    for name in ("thumb_E1.wav", "pop_E2.wav", "ghost_1.wav"):
+def test_load_samples_reads_all_notes_and_ghosts(tmp_path: Path):
+    names = [
+        f"{note}_{stroke}.wav" for note in NOTE_NAMES for stroke in ("thumb", "pop")
+    ]
+    for name in [*names, *GHOST_FILES]:
         (tmp_path / name).write_bytes(to_wav_bytes(sine(100, 0.1)))
     loaded = load_samples(tmp_path)
-    assert len(loaded.thumb) == int(0.1 * SAMPLE_RATE)
+    assert sorted(loaded.thumb) == list(range(28, 41))  # E1 up to E2
+    assert sorted(loaded.pop) == list(range(40, 53))
+    assert len(loaded.ghost) == 3
+
+
+def test_nearest_sample_uses_the_closest_recording_without_shifting():
+    recordings = {28: sine(41, 0.3), 40: sine(82, 0.2)}
+    assert nearest_sample(recordings, 40) is recordings[40]
+    assert nearest_sample(recordings, 28) is recordings[28]
+
+
+def test_nearest_sample_shifts_a_missing_note_from_the_closest_one():
+    recordings = {28: sine(41, 0.3)}
+    shifted = nearest_sample(recordings, 40)  # one octave up: half as long
+    assert len(shifted) == pytest.approx(len(recordings[28]) / 2, abs=2)
+
+
+def test_nearest_sample_refuses_huge_shifts():
+    with pytest.raises(ValueError):
+        nearest_sample({28: sine(41, 0.3)}, 60)
 
 
 def test_load_wav_reports_missing_file(tmp_path: Path):
@@ -53,9 +80,9 @@ def test_pitch_shift_up_one_octave_halves_the_length():
 
 
 def test_render_length_matches_tempo(samples: Samples):
-    # 1 bar at 120 BPM = 2 seconds, plus 1 second of tail
+    # 1 bar at 120 BPM = exactly 2 seconds, so the file loops without a gap
     wav = render(Pattern(bars=1, hits=()), 120, samples)
-    assert len(decode(wav)) == pytest.approx(3 * SAMPLE_RATE, abs=2)
+    assert len(decode(wav)) == pytest.approx(2 * SAMPLE_RATE, abs=2)
 
 
 def test_hit_lands_on_its_step(samples: Samples):
@@ -104,3 +131,31 @@ def test_drums_do_not_change_the_length(samples: Samples, kit: dict):
 def test_unknown_beat_is_rejected(samples: Samples, kit: dict):
     with pytest.raises(ValueError):
         render(Pattern(bars=1, hits=()), 100, samples, drums=DrumTrack(kit, "Polka"))
+
+
+def test_notes_ringing_past_the_end_wrap_around_to_the_start(samples: Samples):
+    hit = Hit(step=15, stroke=Stroke.THUMB, string=0, fret=0)  # 0.125 s from the end
+    audio = decode(render(Pattern(bars=1, hits=(hit,)), 120, samples, metronome=False))
+    assert len(audio) == pytest.approx(2 * SAMPLE_RATE, abs=2)
+    assert np.abs(audio[:2000]).max() > 0.01  # the tail of the note starts the loop
+
+
+def test_muted_bass_is_silent(samples: Samples):
+    hit = Hit(step=0, stroke=Stroke.THUMB, string=0, fret=0)
+    wav = render(
+        Pattern(bars=1, hits=(hit,)), 120, samples, metronome=False, bass=False
+    )
+    assert not decode(wav).any()
+
+
+def test_muted_bass_keeps_the_drums(samples: Samples, kit: dict):
+    hit = Hit(step=0, stroke=Stroke.THUMB, string=0, fret=0)
+    wav = render(
+        Pattern(bars=1, hits=(hit,)),
+        120,
+        samples,
+        metronome=False,
+        drums=DrumTrack(kit, "Rock"),
+        bass=False,
+    )
+    assert decode(wav).any()

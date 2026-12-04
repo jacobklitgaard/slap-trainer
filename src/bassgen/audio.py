@@ -10,18 +10,19 @@ from bassgen.model import STEPS_PER_BAR, Hit, Pattern, Stroke, midi_note
 
 SAMPLE_RATE = 44100
 SAMPLES_DIR = Path(__file__).parent / "samples"
+BASS_DIR = SAMPLES_DIR / "bassnotes"
+DRUMS_DIR = SAMPLES_DIR / "drums"
 
-# File name and the pitch (MIDI) each recording has
-THUMB_FILE, THUMB_MIDI = "thumb_E1.wav", 28  # open E string
-POP_FILE, POP_MIDI = "pop_E2.wav", 40  # E one octave up
-GHOST_FILE = "ghost_1.wav"
+# The recordings in BASS_DIR: one octave, from E up to E2, for thumb and pop.
+# File names look like "F#_thumb.wav", and the list below is in pitch order.
+NOTE_NAMES = ("E", "F", "F#", "G", "G#", "A", "A#", "B", "C", "C#", "D", "D#", "E2")
+THUMB_FIRST_MIDI = 28  # E_thumb.wav is E1
+POP_FIRST_MIDI = 40  # E_pop.wav is E2 (change to 28 if the pops are one octave lower)
+GHOST_FILES = ("ghost1.wav", "ghost2.wav", "ghost3.wav")
 
 MIN_BPM, MAX_BPM = 40, 240
 MAX_SHIFT = 12  # largest pitch shift in semitones
-TAIL_SECONDS = 1.0  # room for the last note to ring out
 PEAK = 0.9
-
-DRUMS_DIR = SAMPLES_DIR / "drums"
 DRUM_GAIN = {"kick": 0.8, "snare": 0.7, "hihat": 0.4}
 
 
@@ -33,9 +34,9 @@ class DrumTrack:
 
 @dataclass(frozen=True)
 class Samples:
-    thumb: np.ndarray
-    pop: np.ndarray
-    ghost: np.ndarray
+    thumb: dict[int, np.ndarray]  # MIDI note -> recording
+    pop: dict[int, np.ndarray]
+    ghost: tuple[np.ndarray, ...]  # several variants, so it sounds less robotic
 
 
 def load_wav(path: Path) -> np.ndarray:
@@ -53,11 +54,18 @@ def load_wav(path: Path) -> np.ndarray:
     return data.reshape(-1, channels).mean(axis=1)
 
 
-def load_samples(directory: Path = SAMPLES_DIR) -> Samples:
+def load_stroke(directory: Path, stroke: str, first_midi: int) -> dict[int, np.ndarray]:
+    return {
+        first_midi + offset: load_wav(directory / f"{name}_{stroke}.wav")
+        for offset, name in enumerate(NOTE_NAMES)
+    }
+
+
+def load_samples(directory: Path = BASS_DIR) -> Samples:
     return Samples(
-        thumb=load_wav(directory / THUMB_FILE),
-        pop=load_wav(directory / POP_FILE),
-        ghost=load_wav(directory / GHOST_FILE),
+        thumb=load_stroke(directory, "thumb", THUMB_FIRST_MIDI),
+        pop=load_stroke(directory, "pop", POP_FIRST_MIDI),
+        ghost=tuple(load_wav(directory / name) for name in GHOST_FILES),
     )
 
 
@@ -74,6 +82,15 @@ def pitch_shift(sample: np.ndarray, semitones: int) -> np.ndarray:
     return np.interp(positions, np.arange(len(sample)), sample)
 
 
+def nearest_sample(recordings: dict[int, np.ndarray], midi: int) -> np.ndarray:
+    """Pick the recording closest in pitch and shift it the rest of the way."""
+    closest = min(recordings, key=lambda recorded: abs(recorded - midi))
+    shift = midi - closest
+    if abs(shift) > MAX_SHIFT:
+        raise ValueError(f"pitch shift of {shift} semitones is too large")
+    return pitch_shift(recordings[closest], shift)
+
+
 def click(accent: bool) -> np.ndarray:
     t = np.arange(int(0.03 * SAMPLE_RATE)) / SAMPLE_RATE
     freq = 2000 if accent else 1400
@@ -82,20 +99,18 @@ def click(accent: bool) -> np.ndarray:
 
 def sound_for(hit: Hit, samples: Samples) -> np.ndarray:
     if hit.stroke is Stroke.GHOST:
-        return samples.ghost
-    if hit.stroke is Stroke.THUMB:
-        source, base = samples.thumb, THUMB_MIDI
-    else:
-        source, base = samples.pop, POP_MIDI
-    shift = midi_note(hit.string, hit.fret) - base
-    if abs(shift) > MAX_SHIFT:
-        raise ValueError(f"pitch shift of {shift} semitones is too large")
-    return pitch_shift(source, shift)
+        return samples.ghost[hit.step % len(samples.ghost)]
+    recordings = samples.thumb if hit.stroke is Stroke.THUMB else samples.pop
+    return nearest_sample(recordings, midi_note(hit.string, hit.fret))
 
 
 def mix_in(buffer: np.ndarray, sound: np.ndarray, start: int, gain: float) -> None:
-    end = min(start + len(sound), len(buffer))
-    buffer[start:end] += gain * sound[: end - start]
+    """Add a sound at `start`. What runs past the end wraps around to the beginning,
+    so the ring-out of the last notes blends into the first bar when the loop restarts."""
+    sound = sound[: len(buffer)]
+    first = min(len(sound), len(buffer) - start)
+    buffer[start : start + first] += gain * sound[:first]
+    buffer[: len(sound) - first] += gain * sound[first:]
 
 
 def render(
@@ -104,13 +119,14 @@ def render(
     samples: Samples,
     metronome: bool = True,
     drums: DrumTrack | None = None,
+    bass: bool = True,
 ) -> bytes:
-    """Mix the pattern into a 16-bit mono WAV and return the file's bytes."""
+    """Mix the pattern into a 16-bit mono WAV that loops without a gap."""
     if not MIN_BPM <= bpm <= MAX_BPM:
         raise ValueError(f"bpm must be between {MIN_BPM} and {MAX_BPM}, got {bpm}")
 
     step_samples = 60 / bpm / 4 * SAMPLE_RATE  # one 16th-note step
-    length = int(pattern.total_steps * step_samples + TAIL_SECONDS * SAMPLE_RATE)
+    length = round(pattern.total_steps * step_samples)  # exactly the bars, no tail
     buffer = np.zeros(length)
 
     if metronome:
@@ -123,9 +139,11 @@ def render(
             gain = DRUM_GAIN[name]
             mix_in(buffer, drums.kit[name], round(step * step_samples), gain)
 
-    for hit in pattern.hits:
-        gain = 0.6 if hit.stroke is Stroke.GHOST else 0.9
-        mix_in(buffer, sound_for(hit, samples), round(hit.step * step_samples), gain)
+    if bass:
+        for hit in pattern.hits:
+            gain = 0.6 if hit.stroke is Stroke.GHOST else 0.9
+            start = round(hit.step * step_samples)
+            mix_in(buffer, sound_for(hit, samples), start, gain)
 
     peak = np.max(np.abs(buffer))
     if peak > 0:

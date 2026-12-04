@@ -38,6 +38,7 @@ with st.sidebar:
     level = st.select_slider("Difficulty", options=sorted(TEMPLATES), value=2)
     bpm = st.slider("Tempo (BPM)", MIN_BPM, MAX_BPM, 90)
     metronome = st.checkbox("Metronome", value=True)
+    bass_on = st.checkbox("Bass", value=True)
     drums_on = st.checkbox("Drums")
     beat = st.selectbox("Beat", list(DRUM_BEATS), disabled=not drums_on)
     st.number_input("Seed", min_value=0, max_value=SEED_LIMIT - 1, step=1, key="seed")
@@ -57,6 +58,7 @@ st.code(render_tab(pattern), language=None)
 try:
     samples = get_samples()
     track = DrumTrack(get_drums(), beat) if drums_on else None
-    st.audio(render(pattern, bpm, samples, metronome, track), format="audio/wav")
+    wav = render(pattern, bpm, samples, metronome, track, bass_on)
+    st.audio(wav, format="audio/wav", loop=True)
 except (FileNotFoundError, ValueError) as error:
     st.warning(f"Audio unavailable: {error}")
