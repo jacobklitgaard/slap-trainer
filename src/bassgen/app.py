@@ -5,6 +5,7 @@ import streamlit as st
 from bassgen.audio import MAX_BPM, MIN_BPM, DrumTrack, load_drums, load_samples, render
 from bassgen.drums import DRUM_BEATS
 from bassgen.generator import MAX_BARS, ROOT_FRET, TEMPLATES, generate
+from bassgen.player import loop_player
 from bassgen.tab import render_tab
 
 SEED_LIMIT = 1_000_000
@@ -39,6 +40,7 @@ with st.sidebar:
     bpm = st.slider("Tempo (BPM)", MIN_BPM, MAX_BPM, 90)
     metronome = st.checkbox("Metronome", value=True)
     bass_on = st.checkbox("Bass", value=True)
+    pad_on = st.checkbox("Synth pad")
     drums_on = st.checkbox("Drums")
     beat = st.selectbox("Beat", list(DRUM_BEATS), disabled=not drums_on)
     st.number_input("Seed", min_value=0, max_value=SEED_LIMIT - 1, step=1, key="seed")
@@ -55,10 +57,12 @@ except ValueError as error:
 st.caption(f"Key {key} · {bars} bars · level {level} · {bpm} BPM · seed {seed}")
 st.code(render_tab(pattern), language=None)
 
+
 try:
     samples = get_samples()
     track = DrumTrack(get_drums(), beat) if drums_on else None
-    wav = render(pattern, bpm, samples, metronome, track, bass_on)
-    st.audio(wav, format="audio/wav", loop=True)
+    pad_root = 28 + ROOT_FRET[key] if pad_on else None
+    wav = render(pattern, bpm, samples, metronome, track, bass_on, pad_root)
+    loop_player(wav)
 except (FileNotFoundError, ValueError) as error:
     st.warning(f"Audio unavailable: {error}")
