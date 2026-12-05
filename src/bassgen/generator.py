@@ -1,31 +1,55 @@
 import random
 
-from bassgen.model import (
-    MAX_FRET,
-    OPEN_STRING_MIDI,
-    STEPS_PER_BAR,
-    Hit,
-    Pattern,
-    Stroke,
-)
+from bassgen.model import MAX_FRET, STEPS_PER_BAR, Hit, Pattern, Stroke
 
 MAX_BARS = 8
 ROOT_FRET = {"E": 0, "F": 1, "F#": 2, "G": 3, "G#": 4, "A": 5, "A#": 6, "B": 7}
-THUMB_STRINGS = (0, 1)  # thumb plays on the E and A strings
-POP_STRINGS = (2, 3)  # pop plays on the D and G strings
 
-# T = thumb, P = pop, x = ghost note, - = rest
-TEMPLATES = {
-    1: ["T-------P---T---", "T---P-------T-P-", "T-----P-T-------"],
-    2: ["T--xP---T-x-P---", "T--TP---T--xP-x-", "T-x-P--TT---P---", "T---P-x-T-T-P---"],
-    3: ["TxxTP-xTT-xTP-x-", "T-xTPxxT-TxP-xP-", "T-xT-PxTT--xP-x-"],
+# Every note is described relative to the root, so they all lie within one hand
+# position: (string, frets above the root fret). 0 = E, 1 = A, 2 = D, 3 = G.
+THUMB_TONES = {
+    "root": (0, 0),
+    "fifth": (1, 2),
+    "seventh": (2, 0),
+}
+POP_TONES = {
+    "octave": (2, 2),
+    "seventh": (2, 0),
+    "high_fifth": (3, 4),  # the fifth, one octave up
+    "high_seventh": (3, 7),  # the seventh, one octave up (not in keys above A)
 }
 
-# level -> (scale as semitones above the root, chance that a note is not the root)
+# T = thumb, P = pop, x = ghost note, - = rest.
+# Each entry is a two-bar phrase: a first bar and an answering second bar.
+TEMPLATES = {
+    1: [
+        ("T-x-P-x-T---P---", "T-x-P---T-x-P-T-"),
+        ("T-----x-P---T-x-", "T---P-x-T-x---P-"),
+        ("T-x-P-----x-T-P-", "T---P-x-T-x-P---"),
+    ],
+    2: [
+        ("T--xP-x-T-x-P--x", "T-xTP---T--xP-xT"),
+        ("T-x-P-xTT--xP-x-", "T--xP-x-T-xTP-x-"),
+        ("T-xTP-x-T-x-P-x-", "T--xP-xTT-x-P--T"),
+        ("T--xP-x-T-xTP---", "T-x-P-x-T-x-P-xT"),
+    ],
+    3: [
+        ("T-xTP-xTT-x-P-xT", "T--xP-x-T-xTP-x-"),
+        ("T-x-P-xTT-xTP-x-", "T-xTP--xT-x-P-xT"),
+        ("T-xT-PxTT--xP-x-", "T--xP-xTT-xTP-x-"),
+    ],
+}
+
+# level -> (thumb tones, pop tones, chance of a tone other than the first one).
+# The first tone is the "home" tone: the root for thumb, the octave for pop.
 LEVELS = {
-    1: ((0, 7), 0.2),
-    2: ((0, 3, 5, 7, 10), 0.35),
-    3: ((0, 3, 5, 6, 7, 10), 0.5),
+    1: (("root",), ("octave",), 0.0),
+    2: (("root", "fifth"), ("octave", "seventh", "high_fifth"), 0.3),
+    3: (
+        ("root", "fifth", "seventh"),
+        ("octave", "seventh", "high_fifth", "high_seventh"),
+        0.45,
+    ),
 }
 assert set(LEVELS) == set(TEMPLATES)
 
@@ -39,54 +63,58 @@ def generate(key: str, bars: int, level: int, seed: int) -> Pattern:
         raise ValueError(f"level must be one of {sorted(TEMPLATES)}, got {level}")
 
     rng = random.Random(seed)  # same seed, same pattern
-    scale, chance = LEVELS[level]
-    skeleton = rng.choice(TEMPLATES[level])
+    phrase = rng.choice(TEMPLATES[level])
+    thumb_tones, pop_tones, chance = LEVELS[level]
     root = ROOT_FRET[key]
 
     hits: list[Hit] = []
     for bar in range(bars):
-        # even bars repeat the skeleton, odd bars are a small variation of it
-        template = skeleton if bar % 2 == 0 else vary(skeleton, rng, 0.15 * level)
-        hits.extend(bar_hits(template, bar, root, rng, scale, chance))
+        template = phrase[bar % 2]  # bar 1, 2, 1, 2 ...
+        if bar >= 2:  # the phrase comes round again: change it a little
+            template = vary(template, rng, 0.15 * level)
+        # the second bar of a phrase ends on a different tone, leading back to the root
+        leads_back = bar % 2 == 1
+        hits.extend(
+            bar_hits(
+                template, bar, root, rng, thumb_tones, pop_tones, chance, leads_back
+            )
+        )
     return Pattern(bars=bars, hits=tuple(hits))
 
 
 def vary(template: str, rng: random.Random, amount: float) -> str:
-    """Change a few steps. Step 0 is never touched, so the bar still starts on the root."""
+    """Change a few steps, never two ghost notes next to each other.
+
+    Step 0 is never touched, so the bar still starts on the root.
+    """
     chars = list(template)
     for position in range(1, len(chars)):
         roll = rng.random()
-        if chars[position] == "-" and roll < amount / 3:
-            chars[position] = "x"
-        elif (
-            chars[position] == "x"
-            and roll < amount
-            or chars[position] in "TP"
-            and roll < amount / 3
-        ):
+        char = chars[position]
+        if char == "-" and roll < amount / 2:
+            next_char = chars[position + 1] if position + 1 < len(chars) else "-"
+            if chars[position - 1] != "x" and next_char != "x":
+                chars[position] = "x"
+        elif char in "xTP" and roll < amount / 4:  # a ghost note or a note drops out
             chars[position] = "-"
     return "".join(chars)
 
 
-def fretting(midi: int, strings: tuple[int, ...]) -> tuple[int, int]:
-    """Find a string and fret for the note, moving it down an octave if it is too high."""
-    highest = OPEN_STRING_MIDI[strings[-1]] + MAX_FRET
-    while midi > highest:
-        midi -= 12
-    for string in strings:
-        fret = midi - OPEN_STRING_MIDI[string]
-        if 0 <= fret <= MAX_FRET:
-            return string, fret
-    raise ValueError(f"note {midi} cannot be played on strings {strings}")
+def playable(
+    options: tuple[str, ...], tones: dict[str, tuple[int, int]], root: int
+) -> tuple[str, ...]:
+    """Leave out tones that would land above the 12th fret in this key."""
+    return tuple(name for name in options if root + tones[name][1] <= MAX_FRET)
 
 
-def pick_note(
-    base: int, scale: tuple[int, ...], chance: float, rng: random.Random
-) -> int:
-    """The base note most of the time, otherwise another note from the scale."""
-    if rng.random() < chance:
-        return base + rng.choice(scale[1:])
-    return base
+def pick_tone(
+    options: tuple[str, ...], chance: float, rng: random.Random, force: bool = False
+) -> str:
+    """The home tone most of the time, otherwise one of the other tones."""
+    other = rng.random() < chance  # always drawn, so the random numbers stay in step
+    if (other or force) and len(options) > 1:
+        return rng.choice(options[1:])
+    return options[0]
 
 
 def bar_hits(
@@ -94,22 +122,32 @@ def bar_hits(
     bar: int,
     root: int,
     rng: random.Random,
-    scale: tuple[int, ...],
+    thumb_tones: tuple[str, ...],
+    pop_tones: tuple[str, ...],
     chance: float,
+    leads_back: bool = False,
 ) -> list[Hit]:
+    thumb_tones = playable(thumb_tones, THUMB_TONES, root)
+    pop_tones = playable(pop_tones, POP_TONES, root)
+    played = [i for i, char in enumerate(template) if char in "TP"]
+    last = played[-1]
     hits = []
-    string, fret = THUMB_STRINGS[0], root  # where the last played note was
+    string, fret = 0, root  # where the last played note was
     for position, char in enumerate(template):
         step = bar * STEPS_PER_BAR + position
+        force = leads_back and position == last and position != 0
         if char == "T":
-            base = OPEN_STRING_MIDI[0] + root
             # the first note of every bar is the root
-            midi = base if position == 0 else pick_note(base, scale, chance, rng)
-            string, fret = fretting(midi, THUMB_STRINGS)
+            tone = (
+                "root" if position == 0 else pick_tone(thumb_tones, chance, rng, force)
+            )
+            string, offset = THUMB_TONES[tone]
+            fret = root + offset
             hits.append(Hit(step, Stroke.THUMB, string, fret))
         elif char == "P":
-            base = OPEN_STRING_MIDI[0] + root + 12  # the root one octave up
-            string, fret = fretting(pick_note(base, scale, chance, rng), POP_STRINGS)
+            tone = pick_tone(pop_tones, chance, rng, force)
+            string, offset = POP_TONES[tone]
+            fret = root + offset
             hits.append(Hit(step, Stroke.POP, string, fret))
         elif char == "x":
             # a ghost note is muted, so it is played on the string of the last note

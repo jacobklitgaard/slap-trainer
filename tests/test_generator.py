@@ -12,18 +12,35 @@ from bassgen.generator import (
 )
 from bassgen.model import Stroke, midi_note
 
-ALL_TEMPLATES = [(level, t) for level, ts in TEMPLATES.items() for t in ts]
+BARS = [
+    (level, bar)
+    for level, phrases in TEMPLATES.items()
+    for pair in phrases
+    for bar in pair
+]
+PHRASES = [(level, pair) for level, phrases in TEMPLATES.items() for pair in phrases]
+
+# semitones above the root that each stroke may play
+THUMB_INTERVALS = {0, 7, 10}  # root, fifth, seventh
+POP_INTERVALS = {12, 10, 19, 22}  # octave, seventh, fifth and seventh one octave up
 
 
-@pytest.mark.parametrize(("level", "template"), ALL_TEMPLATES)
-def test_templates_are_valid(level: int, template: str):
-    assert len(template) == 16
-    assert set(template) <= set("TPx-")
-    assert template[0] == "T"
-    assert template.count("-") >= 4  # room to breathe
+@pytest.mark.parametrize(("level", "bar"), BARS)
+def test_templates_are_valid(level: int, bar: str):
+    assert len(bar) == 16
+    assert set(bar) <= set("TPx-")
+    assert bar[0] == "T"
+    assert "xx" not in bar  # never two ghost notes in a row
+    assert bar.count("-") >= 4  # room to breathe
+    assert bar.count("x") >= (2 if level == 1 else 3)  # plenty of ghost notes
 
 
-def test_every_level_has_a_scale():
+@pytest.mark.parametrize(("level", "pair"), PHRASES)
+def test_the_two_bars_of_a_phrase_differ(level: int, pair: tuple[str, str]):
+    assert pair[0] != pair[1]
+
+
+def test_every_level_has_tones():
     assert set(LEVELS) == set(TEMPLATES)
 
 
@@ -49,16 +66,37 @@ def test_every_bar_starts_with_the_root_on_the_thumb(key: str, level: int):
 
 @pytest.mark.parametrize("key", ROOT_FRET)
 @pytest.mark.parametrize("level", TEMPLATES)
-def test_notes_belong_to_the_scale_and_the_right_strings(key: str, level: int):
-    scale = LEVELS[level][0]
-    root = 28 + ROOT_FRET[key]
+def test_notes_are_root_fifth_seventh_or_octave_in_one_position(key: str, level: int):
+    root_fret = ROOT_FRET[key]
+    root = 28 + root_fret
     for seed in range(30):
         for hit in generate(key, MAX_BARS, level, seed).hits:
+            assert root_fret <= hit.fret <= root_fret + 7  # within reach of the hand
             if hit.stroke is Stroke.GHOST:
                 continue
-            assert (midi_note(hit.string, hit.fret) - root) % 12 in scale
-            allowed = (0, 1) if hit.stroke is Stroke.THUMB else (2, 3)
-            assert hit.string in allowed
+            interval = midi_note(hit.string, hit.fret) - root
+            allowed = THUMB_INTERVALS if hit.stroke is Stroke.THUMB else POP_INTERVALS
+            assert interval in allowed
+
+
+def test_level_one_is_only_root_and_octave():
+    for seed in range(30):
+        for hit in generate("E", MAX_BARS, 1, seed).hits:
+            if hit.stroke is Stroke.THUMB:
+                assert midi_note(hit.string, hit.fret) == 28
+            elif hit.stroke is Stroke.POP:
+                assert midi_note(hit.string, hit.fret) == 40
+
+
+@pytest.mark.parametrize("level", TEMPLATES)
+def test_ghost_notes_are_never_next_to_each_other(level: int):
+    for seed in range(100):
+        steps = {
+            hit.step
+            for hit in generate("A", MAX_BARS, level, seed).hits
+            if hit.stroke is Stroke.GHOST
+        }
+        assert not any(step + 1 in steps for step in steps)
 
 
 @pytest.mark.parametrize("level", TEMPLATES)
@@ -73,21 +111,38 @@ def test_ghost_notes_are_on_the_string_of_the_previous_note(level: int):
                 previous = hit
 
 
-def test_higher_levels_use_more_than_the_root_and_octave():
-    pitches = set()
+@pytest.mark.parametrize("level", [2, 3])
+def test_the_second_bar_of_a_phrase_leads_back_with_another_tone(level: int):
     for seed in range(30):
+        pattern = generate("E", MAX_BARS, level, seed)
+        for bar in (1, 3, 5, 7):
+            sounding = [
+                hit
+                for hit in pattern.hits
+                if bar * 16 <= hit.step < (bar + 1) * 16
+                and hit.stroke is not Stroke.GHOST
+            ]
+            last = sounding[-1]
+            home = 28 if last.stroke is Stroke.THUMB else 40
+            assert midi_note(last.string, last.fret) != home
+
+
+def test_level_three_uses_all_the_tones():
+    intervals = set()
+    for seed in range(60):
         for hit in generate("E", MAX_BARS, 3, seed).hits:
             if hit.stroke is not Stroke.GHOST:
-                pitches.add(midi_note(hit.string, hit.fret) % 12)
-    assert len(pitches) >= 5
+                intervals.add(midi_note(hit.string, hit.fret) - 28)
+    assert intervals == THUMB_INTERVALS | POP_INTERVALS
 
 
-def test_vary_keeps_length_and_step_zero():
-    template = "T--xP---T-x-P---"
-    for seed in range(50):
-        varied = vary(template, random.Random(seed), amount=0.6)
-        assert len(varied) == 16
-        assert varied[0] == "T"
+def test_vary_keeps_length_step_zero_and_never_puts_ghosts_together():
+    for template in ("T-x-P-x-T---P---", "T--xP-x-T-xTP-x-"):
+        for seed in range(200):
+            varied = vary(template, random.Random(seed), amount=0.9)
+            assert len(varied) == 16
+            assert varied[0] == "T"
+            assert "xx" not in varied
 
 
 def test_rejects_unknown_key():
@@ -104,3 +159,11 @@ def test_rejects_bad_bar_count(bars: int):
 def test_rejects_unknown_level():
     with pytest.raises(ValueError):
         generate("E", 4, 4, seed=1)
+
+
+def test_the_high_seventh_is_left_out_where_it_would_be_above_the_12th_fret():
+    for seed in range(60):
+        for hit in generate("B", MAX_BARS, 3, seed).hits:
+            assert hit.fret <= 12
+            if hit.stroke is Stroke.POP:
+                assert midi_note(hit.string, hit.fret) - 35 != 22
