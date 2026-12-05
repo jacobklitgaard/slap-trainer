@@ -7,6 +7,7 @@ import numpy as np
 
 from bassgen.drums import DRUM_NAMES, drum_hits
 from bassgen.model import STEPS_PER_BAR, Hit, Pattern, Stroke, midi_note
+from bassgen.pad import make_pad
 
 SAMPLE_RATE = 44100
 SAMPLES_DIR = Path(__file__).parent / "samples"
@@ -24,6 +25,7 @@ MIN_BPM, MAX_BPM = 40, 240
 MAX_SHIFT = 12  # largest pitch shift in semitones
 PEAK = 0.9
 DRUM_GAIN = {"kick": 0.8, "snare": 0.7, "hihat": 0.4}
+PAD_GAIN = 0.2
 
 
 @dataclass(frozen=True)
@@ -120,6 +122,7 @@ def render(
     metronome: bool = True,
     drums: DrumTrack | None = None,
     bass: bool = True,
+    pad_root: int | None = None,
 ) -> bytes:
     """Mix the pattern into a 16-bit mono WAV that loops without a gap."""
     if not MIN_BPM <= bpm <= MAX_BPM:
@@ -138,6 +141,9 @@ def render(
         for name, step in drum_hits(drums.beat, pattern.bars):
             gain = DRUM_GAIN[name]
             mix_in(buffer, drums.kit[name], round(step * step_samples), gain)
+
+    if pad_root is not None:  # MIDI note of the root: turns the synth pad on
+        buffer += PAD_GAIN * make_pad(pad_root, length, pattern.bars, SAMPLE_RATE)
 
     if bass:
         for hit in pattern.hits:

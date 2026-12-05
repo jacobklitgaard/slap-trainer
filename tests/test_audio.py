@@ -159,3 +159,17 @@ def test_muted_bass_keeps_the_drums(samples: Samples, kit: dict):
         bass=False,
     )
     assert decode(wav).any()
+
+
+def test_pad_adds_sound_without_changing_the_length(samples: Samples):
+    pattern = Pattern(bars=2, hits=())
+    plain = decode(render(pattern, 100, samples, metronome=False))
+    padded = decode(render(pattern, 100, samples, metronome=False, pad_root=28))
+    assert not plain.any()
+    assert padded.any()
+    assert len(padded) == len(plain)
+
+
+def test_pad_does_not_clip(samples: Samples):
+    wav = render(Pattern(bars=1, hits=()), 120, samples, metronome=False, pad_root=35)
+    assert np.abs(decode(wav)).max() <= 0.91
