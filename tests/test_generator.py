@@ -3,45 +3,55 @@ import random
 import pytest
 
 from bassgen.generator import (
-    LEVELS,
     MAX_BARS,
+    RHYTHMS,
     ROOT_FRET,
-    TEMPLATES,
     generate,
+    is_valid,
+    make_phrase,
     vary,
 )
 from bassgen.model import Stroke, midi_note
-
-BARS = [
-    (level, bar)
-    for level, phrases in TEMPLATES.items()
-    for pair in phrases
-    for bar in pair
-]
-PHRASES = [(level, pair) for level, phrases in TEMPLATES.items() for pair in phrases]
 
 # semitones above the root that each stroke may play
 THUMB_INTERVALS = {0, 7, 10}  # root, fifth, seventh
 POP_INTERVALS = {12, 10, 19, 22}  # octave, seventh, fifth and seventh one octave up
 
 
-@pytest.mark.parametrize(("level", "bar"), BARS)
-def test_templates_are_valid(level: int, bar: str):
-    assert len(bar) == 16
-    assert set(bar) <= set("TPx-")
-    assert bar[0] == "T"
-    assert "xx" not in bar  # never two ghost notes in a row
-    assert bar.count("-") >= 4  # room to breathe
-    assert bar.count("x") >= (2 if level == 1 else 3)  # plenty of ghost notes
+@pytest.mark.parametrize("level", RHYTHMS)
+def test_every_drawn_phrase_follows_the_rules(level: int):
+    for seed in range(300):
+        question, answer = make_phrase(random.Random(seed), level)
+        assert is_valid(question, level)
+        assert is_valid(answer, level)
+        assert question != answer
 
 
-@pytest.mark.parametrize(("level", "pair"), PHRASES)
-def test_the_two_bars_of_a_phrase_differ(level: int, pair: tuple[str, str]):
-    assert pair[0] != pair[1]
+@pytest.mark.parametrize("level", RHYTHMS)
+def test_every_16th_step_gets_used(level: int):
+    used = set()
+    for seed in range(40):
+        for hit in generate("E", MAX_BARS, level, seed).hits:
+            used.add(hit.step % 16)
+    assert used == set(range(16))
 
 
-def test_every_level_has_tones():
-    assert set(LEVELS) == set(TEMPLATES)
+@pytest.mark.parametrize("level", RHYTHMS)
+def test_the_notes_are_not_always_on_beat_one_and_three(level: int):
+    steps = {
+        hit.step % 16
+        for seed in range(40)
+        for hit in generate("E", MAX_BARS, level, seed).hits
+        if hit.stroke is not Stroke.GHOST
+    }
+    assert len(steps - {0, 8}) >= 8
+
+
+def test_the_levels_get_busier():
+    def notes(level: int) -> int:
+        return sum(len(generate("E", MAX_BARS, level, seed).hits) for seed in range(40))
+
+    assert notes(1) < notes(2) < notes(3)
 
 
 def test_same_seed_gives_the_same_pattern():
@@ -54,7 +64,7 @@ def test_different_seeds_give_different_patterns():
 
 
 @pytest.mark.parametrize("key", ROOT_FRET)
-@pytest.mark.parametrize("level", TEMPLATES)
+@pytest.mark.parametrize("level", RHYTHMS)
 def test_every_bar_starts_with_the_root_on_the_thumb(key: str, level: int):
     pattern = generate(key, MAX_BARS, level, seed=3)
     root = 28 + ROOT_FRET[key]
@@ -65,7 +75,7 @@ def test_every_bar_starts_with_the_root_on_the_thumb(key: str, level: int):
 
 
 @pytest.mark.parametrize("key", ROOT_FRET)
-@pytest.mark.parametrize("level", TEMPLATES)
+@pytest.mark.parametrize("level", RHYTHMS)
 def test_notes_are_root_fifth_seventh_or_octave_in_one_position(key: str, level: int):
     root_fret = ROOT_FRET[key]
     root = 28 + root_fret
@@ -88,7 +98,7 @@ def test_level_one_is_only_root_and_octave():
                 assert midi_note(hit.string, hit.fret) == 40
 
 
-@pytest.mark.parametrize("level", TEMPLATES)
+@pytest.mark.parametrize("level", RHYTHMS)
 def test_ghost_notes_are_never_next_to_each_other(level: int):
     for seed in range(100):
         steps = {
@@ -99,7 +109,7 @@ def test_ghost_notes_are_never_next_to_each_other(level: int):
         assert not any(step + 1 in steps for step in steps)
 
 
-@pytest.mark.parametrize("level", TEMPLATES)
+@pytest.mark.parametrize("level", RHYTHMS)
 def test_ghost_notes_are_on_the_string_of_the_previous_note(level: int):
     for seed in range(30):
         previous = None
