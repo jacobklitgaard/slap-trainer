@@ -2,10 +2,12 @@ import random
 
 import pytest
 
+from bassgen.audio import MAX_SHIFT, POP_FIRST_MIDI, THUMB_FIRST_MIDI
 from bassgen.generator import (
     MAX_BARS,
     RHYTHMS,
     ROOT_FRET,
+    a_string_root_fret,
     generate,
     is_valid,
     make_phrase,
@@ -14,8 +16,8 @@ from bassgen.generator import (
 from bassgen.model import Stroke, midi_note
 
 # semitones above the root that each stroke may play
-THUMB_INTERVALS = {0, 7, 10}  # root, fifth, seventh
-POP_INTERVALS = {12, 10, 19, 22}  # octave, seventh, fifth and seventh one octave up
+THUMB_INTERVALS = {0, 3, 7, 10}  # root, third, fifth, seventh
+POP_INTERVALS = {12, 10, 15, 19, 22}  # octave, seventh, then third, fifth, seventh up
 
 
 @pytest.mark.parametrize("level", RHYTHMS)
@@ -63,15 +65,45 @@ def test_different_seeds_give_different_patterns():
     assert len(patterns) > 1
 
 
-@pytest.mark.parametrize("key", ROOT_FRET)
 @pytest.mark.parametrize("level", RHYTHMS)
-def test_every_bar_starts_with_the_root_on_the_thumb(key: str, level: int):
-    pattern = generate(key, MAX_BARS, level, seed=3)
-    root = 28 + ROOT_FRET[key]
-    for bar in range(MAX_BARS):
-        first = next(hit for hit in pattern.hits if hit.step == bar * 16)
-        assert first.stroke is Stroke.THUMB
-        assert midi_note(first.string, first.fret) == root
+def test_the_first_beat_of_a_bar_is_not_always_the_root(level: int):
+    first_beats = set()
+    for seed in range(60):
+        pattern = generate("E", MAX_BARS, level, seed, a_string_chance=0)
+        at_zero = {hit.step: hit for hit in pattern.hits if hit.step % 16 == 0}
+        for bar in range(MAX_BARS):
+            hit = at_zero.get(bar * 16)
+            if hit is None:
+                first_beats.add("rest")
+            else:
+                first_beats.add((hit.stroke, midi_note(hit.string, hit.fret)))
+    assert "rest" in first_beats
+    assert (Stroke.THUMB, 28) in first_beats  # the root is still the most common
+    assert len(first_beats) >= 3
+
+
+@pytest.mark.parametrize("level", RHYTHMS)
+def test_the_root_is_only_a_part_of_the_notes_on_beat_one(level: int):
+    roots = others = 0
+    for seed in range(60):
+        pattern = generate("E", MAX_BARS, level, seed, a_string_chance=0)
+        for hit in pattern.hits:
+            if hit.step % 16 == 0:
+                if (hit.stroke, midi_note(hit.string, hit.fret)) == (Stroke.THUMB, 28):
+                    roots += 1
+                else:
+                    others += 1
+    assert others > 0
+    assert roots < 0.8 * (roots + others)
+
+
+@pytest.mark.parametrize("level", RHYTHMS)
+def test_a_ghost_note_never_comes_before_the_first_note_of_a_bar(level: int):
+    for seed in range(100):
+        pattern = generate("E", MAX_BARS, level, seed)
+        for bar in range(MAX_BARS):
+            in_bar = [hit for hit in pattern.hits if hit.step // 16 == bar]
+            assert in_bar[0].stroke is not Stroke.GHOST
 
 
 @pytest.mark.parametrize("key", ROOT_FRET)
@@ -80,7 +112,7 @@ def test_notes_are_root_fifth_seventh_or_octave_in_one_position(key: str, level:
     root_fret = ROOT_FRET[key]
     root = 28 + root_fret
     for seed in range(30):
-        for hit in generate(key, MAX_BARS, level, seed).hits:
+        for hit in generate(key, MAX_BARS, level, seed, a_string_chance=0).hits:
             assert root_fret <= hit.fret <= root_fret + 7  # within reach of the hand
             if hit.stroke is Stroke.GHOST:
                 continue
@@ -91,7 +123,7 @@ def test_notes_are_root_fifth_seventh_or_octave_in_one_position(key: str, level:
 
 def test_level_one_is_only_root_and_octave():
     for seed in range(30):
-        for hit in generate("E", MAX_BARS, 1, seed).hits:
+        for hit in generate("E", MAX_BARS, 1, seed, a_string_chance=0).hits:
             if hit.stroke is Stroke.THUMB:
                 assert midi_note(hit.string, hit.fret) == 28
             elif hit.stroke is Stroke.POP:
@@ -124,7 +156,7 @@ def test_ghost_notes_are_on_the_string_of_the_previous_note(level: int):
 @pytest.mark.parametrize("level", [2, 3])
 def test_the_second_bar_of_a_phrase_leads_back_with_another_tone(level: int):
     for seed in range(30):
-        pattern = generate("E", MAX_BARS, level, seed)
+        pattern = generate("E", MAX_BARS, level, seed, a_string_chance=0)
         for bar in (1, 3, 5, 7):
             sounding = [
                 hit
@@ -140,7 +172,7 @@ def test_the_second_bar_of_a_phrase_leads_back_with_another_tone(level: int):
 def test_level_three_uses_all_the_tones():
     intervals = set()
     for seed in range(60):
-        for hit in generate("E", MAX_BARS, 3, seed).hits:
+        for hit in generate("E", MAX_BARS, 3, seed, a_string_chance=0).hits:
             if hit.stroke is not Stroke.GHOST:
                 intervals.add(midi_note(hit.string, hit.fret) - 28)
     assert intervals == THUMB_INTERVALS | POP_INTERVALS
@@ -177,3 +209,194 @@ def test_the_high_seventh_is_left_out_where_it_would_be_above_the_12th_fret():
             assert hit.fret <= 12
             if hit.stroke is Stroke.POP:
                 assert midi_note(hit.string, hit.fret) - 35 != 22
+
+
+def pop_pairs(level: int, seeds: range = range(100)):
+    """Every two pops on neighbouring 16ths, wrapping round the end of the loop."""
+    for seed in seeds:
+        pattern = generate("E", MAX_BARS, level, seed)
+        pops = {hit.step: hit for hit in pattern.hits if hit.stroke is Stroke.POP}
+        for step, hit in pops.items():
+            after = pops.get((step + 1) % (MAX_BARS * 16))
+            if after is not None:
+                yield hit, after
+
+
+@pytest.mark.parametrize("level", RHYTHMS)
+def test_the_same_pop_tone_is_never_played_twice_in_a_row(level: int):
+    for first, second in pop_pairs(level):
+        assert midi_note(first.string, first.fret) != midi_note(
+            second.string, second.fret
+        )
+
+
+def test_level_one_has_no_two_pops_in_a_row():
+    assert not list(pop_pairs(1))
+
+
+@pytest.mark.parametrize("level", [2, 3])
+def test_two_pops_in_a_row_do_happen_when_the_tones_differ(level: int):
+    assert list(pop_pairs(level))
+
+
+def test_where_the_root_is_on_the_a_string():
+    assert a_string_root_fret(ROOT_FRET["E"]) == 7  # E on the A string: E2
+    assert a_string_root_fret(ROOT_FRET["G"]) == 10
+    assert a_string_root_fret(ROOT_FRET["A"]) == 0  # the open A string
+    assert a_string_root_fret(ROOT_FRET["B"]) == 2
+
+
+@pytest.mark.parametrize("key", [key for key in ROOT_FRET if key != "G#"])
+@pytest.mark.parametrize("level", RHYTHMS)
+def test_the_a_string_position_has_the_same_intervals_as_the_e_string(
+    key: str, level: int
+):
+    root = 33 + a_string_root_fret(ROOT_FRET[key])  # the root note on the A string
+    for seed in range(20):
+        pattern = generate(key, MAX_BARS, level, seed, a_string_chance=1.0)
+        for hit in pattern.hits:
+            if hit.stroke is Stroke.GHOST:
+                continue
+            interval = midi_note(hit.string, hit.fret) - root
+            allowed = {0} if hit.stroke is Stroke.THUMB else {12, 10, 7, 3}
+            assert interval in allowed
+
+
+def test_a_key_without_room_on_the_a_string_stays_on_the_e_string():
+    # G# on the A string would be the 11th fret: no room for the octave above it
+    for seed in range(20):
+        on_a = generate("G#", MAX_BARS, 3, seed, a_string_chance=1.0)
+        on_e = generate("G#", MAX_BARS, 3, seed, a_string_chance=0.0)
+        assert on_a == on_e
+
+
+@pytest.mark.parametrize("level", RHYTHMS)
+def test_the_root_is_played_on_both_the_e_string_and_the_a_string(level: int):
+    strings = {
+        hit.string
+        for seed in range(30)
+        for hit in generate("E", MAX_BARS, level, seed).hits
+        if hit.stroke is Stroke.THUMB and midi_note(hit.string, hit.fret) % 12 == 4
+    }
+    assert strings == {0, 1}
+
+
+@pytest.mark.parametrize("key", ROOT_FRET)
+@pytest.mark.parametrize("level", RHYTHMS)
+def test_every_note_is_within_reach_of_a_recording(key: str, level: int):
+    thumb = range(THUMB_FIRST_MIDI - MAX_SHIFT, THUMB_FIRST_MIDI + 13 + MAX_SHIFT)
+    pop = range(POP_FIRST_MIDI - MAX_SHIFT, POP_FIRST_MIDI + 13 + MAX_SHIFT)
+    for chance in (0.0, 1.0):
+        for seed in range(10):
+            for hit in generate(key, MAX_BARS, level, seed, chance).hits:
+                midi = midi_note(hit.string, hit.fret)
+                if hit.stroke is Stroke.THUMB:
+                    assert midi in thumb
+                elif hit.stroke is Stroke.POP:
+                    assert midi in pop
+
+
+def pop_intervals(level: int, key: str = "E") -> set[int]:
+    root = 28 + ROOT_FRET[key]
+    return {
+        midi_note(hit.string, hit.fret) - root
+        for seed in range(60)
+        for hit in generate(key, MAX_BARS, level, seed, a_string_chance=0).hits
+        if hit.stroke is Stroke.POP
+    }
+
+
+def test_level_three_plays_the_octave_of_the_root_third_fifth_and_seventh():
+    assert {12, 15, 19, 22} <= pop_intervals(3)
+
+
+def test_level_two_plays_the_octave_of_the_root_third_and_fifth_but_not_the_seventh():
+    intervals = pop_intervals(2)
+    assert {12, 15, 19} <= intervals
+    assert 22 not in intervals
+
+
+def test_level_one_plays_only_the_octave_of_the_root():
+    assert pop_intervals(1) == {12}
+
+
+def test_the_third_is_a_minor_third():
+    thumbs = {
+        midi_note(hit.string, hit.fret) - 28
+        for seed in range(60)
+        for hit in generate("E", MAX_BARS, 3, seed, a_string_chance=0).hits
+        if hit.stroke is Stroke.THUMB
+    }
+    assert 3 in thumbs
+    assert 4 not in thumbs
+
+
+def thumb_doubles(level: int, seeds: range = range(100)):
+    """Pairs of thumb notes on two 16ths in a row inside one bar."""
+    for seed in seeds:
+        pattern = generate("E", MAX_BARS, level, seed)
+        by_step = {hit.step: hit for hit in pattern.hits}
+        for step, hit in by_step.items():
+            after = by_step.get(step + 1)
+            same_bar = step // 16 == (step + 1) // 16
+            if same_bar and after and Stroke.THUMB is hit.stroke is after.stroke:
+                yield pattern, hit, after
+
+
+@pytest.mark.parametrize("level", RHYTHMS)
+def test_thumb_double_strokes_are_on_the_same_tone(level: int):
+    for pattern, first, second in thumb_doubles(level):
+        bar = second.step // 16
+        last_in_bar = max(
+            hit.step
+            for hit in pattern.hits
+            if hit.step // 16 == bar and hit.stroke is not Stroke.GHOST
+        )
+        if bar % 2 == 1 and second.step == last_in_bar:
+            continue  # the end of the second bar of a phrase leads back with another tone
+        assert (first.string, first.fret) == (second.string, second.fret)
+
+
+@pytest.mark.parametrize("level", RHYTHMS)
+def test_thumb_double_strokes_are_common(level: int):
+    doubles = sum(1 for _ in thumb_doubles(level))
+    assert doubles >= 0.4 * 100 * MAX_BARS
+
+
+def pops_close_after_a_thumb(level: int, seeds: range = range(100)):
+    """Pairs of a thumb note and a pop at most two 16ths later in the same bar."""
+    for seed in seeds:
+        previous = None
+        for hit in generate("E", MAX_BARS, level, seed, a_string_chance=0).hits:
+            if hit.stroke is Stroke.GHOST:
+                continue
+            if (
+                hit.stroke is Stroke.POP
+                and previous is not None
+                and previous.stroke is Stroke.THUMB
+                and hit.step - previous.step <= 2
+                and hit.step // 16 == previous.step // 16
+            ):
+                yield previous, hit
+            previous = hit
+
+
+@pytest.mark.parametrize("level", RHYTHMS)
+def test_a_pop_after_a_thumb_note_is_often_the_same_tone_an_octave_up(level: int):
+    pairs = list(pops_close_after_a_thumb(level))
+    octaves = [
+        1
+        for thumb, pop in pairs
+        if midi_note(pop.string, pop.fret) - midi_note(thumb.string, thumb.fret) == 12
+    ]
+    assert len(pairs) > 100
+    assert len(octaves) >= 0.6 * len(pairs)
+
+
+def test_every_tone_gets_its_octave_after_it():
+    octave_of = set()
+    for thumb, pop in pops_close_after_a_thumb(3):
+        interval = midi_note(pop.string, pop.fret) - midi_note(thumb.string, thumb.fret)
+        if interval == 12:
+            octave_of.add(midi_note(thumb.string, thumb.fret) - 28)
+    assert octave_of == {0, 3, 7, 10}  # root, third, fifth and seventh

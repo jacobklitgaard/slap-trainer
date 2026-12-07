@@ -26,7 +26,7 @@ def get_drums():
     return load_drums()
 
 
-st.set_page_config(page_title="Slap Rhythm Trainer", page_icon="🎸")
+st.set_page_config(page_title="Slap Rhythm Trainer", layout="wide", page_icon="🎸")
 st.title("Slap Rhythm Trainer")
 
 # The seed lives in session_state so it survives Streamlit rerunning the script
