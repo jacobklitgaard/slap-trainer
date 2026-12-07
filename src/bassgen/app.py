@@ -4,7 +4,7 @@ import streamlit as st
 
 from bassgen.audio import MAX_BPM, MIN_BPM, DrumTrack, load_drums, load_samples, render
 from bassgen.drums import DRUM_BEATS
-from bassgen.generator import MAX_BARS, ROOT_FRET, TEMPLATES, generate
+from bassgen.generator import MAX_BARS, RHYTHMS, ROOT_FRET, generate
 from bassgen.player import loop_player
 from bassgen.tab import render_tab
 
@@ -36,7 +36,7 @@ with st.sidebar:
     st.header("Settings")
     key = st.selectbox("Key", list(ROOT_FRET))
     bars = st.slider("Bars", 1, MAX_BARS, 4)
-    level = st.select_slider("Difficulty", options=sorted(TEMPLATES), value=2)
+    level = st.select_slider("Difficulty", options=sorted(RHYTHMS), value=2)
     bpm = st.slider("Tempo (BPM)", MIN_BPM, MAX_BPM, 90)
     metronome = st.checkbox("Metronome", value=True)
     bass_on = st.checkbox("Bass", value=True)
