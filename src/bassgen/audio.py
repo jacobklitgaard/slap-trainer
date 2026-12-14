@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from bassgen.drums import DRUM_NAMES, drum_hits
-from bassgen.model import STEPS_PER_BAR, Hit, Pattern, Stroke, midi_note
+from bassgen.model import STEPS_PER_BAR, THUMB_STRINGS, Hit, Pattern, Stroke, midi_note
 from bassgen.pad import make_pad
 
 SAMPLE_RATE = 44100
@@ -19,13 +19,17 @@ DRUMS_DIR = SAMPLES_DIR / "drums"
 NOTE_NAMES = ("E", "F", "F#", "G", "G#", "A", "A#", "B", "C", "C#", "D", "D#", "E2")
 THUMB_FIRST_MIDI = 28  # E_thumb.wav is E1
 POP_FIRST_MIDI = 40  # E_pop.wav is E2 (change to 28 if the pops are one octave lower)
-GHOST_FILES = ("ghost1.wav", "ghost2.wav", "ghost3.wav")
+# A ghost note sounds like a thumb on the E and A strings, and like a pop on D and G.
+GHOST_THUMB_FILE = "ghost_thumb.wav"
+GHOST_POP_FILE = "ghost_pop.wav"
 
 MIN_BPM, MAX_BPM = 40, 240
 MAX_SHIFT = 12  # largest pitch shift in semitones
 PEAK = 0.9
 DRUM_GAIN = {"kick": 0.8, "snare": 0.7, "hihat": 0.4}
 PAD_GAIN = 0.2
+ATTACK_THRESHOLD = 0.05  # the attack starts when the sound reaches 5% of its peak
+LEAD_IN = int(0.001 * SAMPLE_RATE)  # keep 1 ms before the attack
 
 
 @dataclass(frozen=True)
@@ -38,7 +42,8 @@ class DrumTrack:
 class Samples:
     thumb: dict[int, np.ndarray]  # MIDI note -> recording
     pop: dict[int, np.ndarray]
-    ghost: tuple[np.ndarray, ...]  # several variants, so it sounds less robotic
+    ghost_thumb: np.ndarray  # a ghost note on the E and A strings
+    ghost_pop: np.ndarray  # a ghost note on the D and G strings
 
 
 def load_wav(path: Path) -> np.ndarray:
@@ -56,9 +61,22 @@ def load_wav(path: Path) -> np.ndarray:
     return data.reshape(-1, channels).mean(axis=1)
 
 
+def trim_start(sample: np.ndarray) -> np.ndarray:
+    """Cut the silence before the attack, so the sound starts exactly on the beat."""
+    peak = np.max(np.abs(sample)) if len(sample) else 0
+    if peak == 0:
+        return sample
+    attack = int(np.argmax(np.abs(sample) > ATTACK_THRESHOLD * peak))
+    return sample[max(0, attack - LEAD_IN) :]
+
+
+def load_sample(path: Path) -> np.ndarray:
+    return trim_start(load_wav(path))
+
+
 def load_stroke(directory: Path, stroke: str, first_midi: int) -> dict[int, np.ndarray]:
     return {
-        first_midi + offset: load_wav(directory / f"{name}_{stroke}.wav")
+        first_midi + offset: load_sample(directory / f"{name}_{stroke}.wav")
         for offset, name in enumerate(NOTE_NAMES)
     }
 
@@ -67,12 +85,13 @@ def load_samples(directory: Path = BASS_DIR) -> Samples:
     return Samples(
         thumb=load_stroke(directory, "thumb", THUMB_FIRST_MIDI),
         pop=load_stroke(directory, "pop", POP_FIRST_MIDI),
-        ghost=tuple(load_wav(directory / name) for name in GHOST_FILES),
+        ghost_thumb=load_sample(directory / GHOST_THUMB_FILE),
+        ghost_pop=load_sample(directory / GHOST_POP_FILE),
     )
 
 
 def load_drums(directory: Path = DRUMS_DIR) -> dict[str, np.ndarray]:
-    return {name: load_wav(directory / f"{name}.wav") for name in DRUM_NAMES}
+    return {name: load_sample(directory / f"{name}.wav") for name in DRUM_NAMES}
 
 
 def pitch_shift(sample: np.ndarray, semitones: int) -> np.ndarray:
@@ -101,7 +120,9 @@ def click(accent: bool) -> np.ndarray:
 
 def sound_for(hit: Hit, samples: Samples) -> np.ndarray:
     if hit.stroke is Stroke.GHOST:
-        return samples.ghost[hit.step % len(samples.ghost)]
+        if hit.string in THUMB_STRINGS:
+            return samples.ghost_thumb
+        return samples.ghost_pop
     recordings = samples.thumb if hit.stroke is Stroke.THUMB else samples.pop
     return nearest_sample(recordings, midi_note(hit.string, hit.fret))
 

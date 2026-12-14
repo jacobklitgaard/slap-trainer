@@ -1,19 +1,20 @@
 import random
 from dataclasses import dataclass
 
-from bassgen.model import MAX_FRET, STEPS_PER_BAR, Hit, Pattern, Stroke
+from bassgen.model import MAX_FRET, STEPS_PER_BAR, THUMB_STRINGS, Hit, Pattern, Stroke
 
 MAX_BARS = 8
 ROOT_FRET = {"E": 0, "F": 1, "F#": 2, "G": 3, "G#": 4, "A": 5, "A#": 6, "B": 7}
 
 # Every note is described relative to the root, so they all lie within one hand
 # position: (string, frets above the root fret). 0 = E, 1 = A, 2 = D, 3 = G.
+# The thumb plays only on the E and A strings, and the pops only on D and G.
 # The third is the minor third, to go with the minor seventh.
 THUMB_TONES = {
     "root": (0, 0),
     "third": (0, 3),
     "fifth": (1, 2),
-    "seventh": (2, 0),
+    "seventh": (1, 5),
 }
 # "octave" is the root one octave up, and "high_..." is that note one octave up.
 OCTAVE_OF = {
@@ -22,6 +23,9 @@ OCTAVE_OF = {
     "fifth": "high_fifth",
     "seventh": "high_seventh",
 }
+
+# two pops in a row are often these two tones, in either order
+PAIR_OF = {"octave": "seventh", "seventh": "octave"}
 POP_TONES = {
     "octave": (2, 2),
     "seventh": (2, 0),
@@ -33,15 +37,15 @@ POP_TONES = {
 # The same shapes one string higher: the root is played on the A string.
 # The thumb only plays the root here, because the recordings do not go higher.
 # The pops play the rest. "high_third" and "high_fifth" are the third and the fifth
-# themselves, on the A and D strings. The octaves of the fifth and the seventh
-# would be a long stretch from here.
+# themselves, on the D string (the third is two frets below the root fret).
+# The octaves of the fifth and the seventh would be a long stretch from here.
 A_THUMB_TONES = {
     "root": (1, 0),
 }
 A_POP_TONES = {
     "octave": (3, 2),
     "seventh": (3, 0),
-    "high_third": (1, 3),
+    "high_third": (2, -2),
     "high_fifth": (2, 2),
 }
 # level -> chance that a bar is played with the root on the A string
@@ -66,12 +70,13 @@ class Rhythm:
     pop_pairs: bool = True  # may two pops follow each other (on different tones)?
     thumb_double: float = 0.0  # chance of a thumb note repeated on the next 16th
     octave_follow: float = 0.0  # chance that a pop is the octave of the thumb before it
+    pop_run: float = 0.0  # chance of a pop right after a pop, if a note is drawn there
 
 
 RHYTHMS = {
-    1: Rhythm(0.65, 0.75, 0.55, 0.30, 0.3, 0.45, 5, 3, 2, False, 0.40, 0.7),
-    2: Rhythm(0.60, 0.80, 0.70, 0.50, 0.3, 0.50, 3, 4, 4, True, 0.50, 0.7),
-    3: Rhythm(0.60, 0.85, 0.88, 0.72, 0.3, 0.55, 2, 5, 5, True, 0.60, 0.75),
+    1: Rhythm(0.65, 0.75, 0.55, 0.30, 0.35, 0.45, 5, 3, 2, False, 0.40, 0.7),
+    2: Rhythm(0.60, 0.80, 0.70, 0.50, 0.38, 0.50, 3, 4, 4, True, 0.50, 0.7, 0.5),
+    3: Rhythm(0.60, 0.85, 0.88, 0.72, 0.40, 0.55, 2, 5, 5, True, 0.60, 0.75, 0.55),
 }
 
 # Used only if 500 draws in a row fail the rules, which should never happen.
@@ -183,6 +188,8 @@ def roll_bar(rng: random.Random, rhythm: Rhythm) -> str:
             continue
         sounding_before = any(char in "TP" for char in chars)
         pop = 0.6 if position % 8 == 4 else rhythm.pop  # backbeat: steps 4 and 12
+        if previous == "P":
+            pop = max(pop, rhythm.pop_run)  # pops often come in runs
         # never a ghost on a beat, and a ghost needs a note before it in the bar
         ghost = 0.0 if position % 4 == 0 or not sounding_before else rhythm.ghost
         if kind < pop:
@@ -257,9 +264,11 @@ def vary(template: str, rng: random.Random, amount: float) -> str:
 def playable(
     options: tuple[str, ...], tones: dict[str, tuple[int, int]], root: int
 ) -> tuple[str, ...]:
-    """Leave out tones that do not exist in this position or are above the 12th fret."""
+    """Leave out tones that do not exist in this position or are off the fretboard."""
     return tuple(
-        name for name in options if name in tones and root + tones[name][1] <= MAX_FRET
+        name
+        for name in options
+        if name in tones and 0 <= root + tones[name][1] <= MAX_FRET
     )
 
 
@@ -297,7 +306,8 @@ def bar_hits(
     played = [i for i, char in enumerate(template) if char in "TP"]
     last = played[-1]
     hits = []
-    string, fret = (1 if on_a_string else 0), base  # where the last played note was
+    home_string = 1 if on_a_string else 0  # the string of the root, played by the thumb
+    string, fret = home_string, base  # where the last played note was
     last_pop = None  # the tone of the last pop, to avoid playing it twice in a row
     last_thumb = "root"  # the tone of the last thumb note, for double strokes
     last_sound = None  # (position, stroke, tone) of the last thumb or pop note
@@ -320,7 +330,13 @@ def bar_hits(
                 # two pops in a row must be different tones
                 options = tuple(name for name in pop_tones if name != last_pop)
             follow = rng.random()  # always drawn, so the random numbers stay in step
+            swap = rng.random()  # same here
             tone = pick_tone(options, pop_chance, rng, force)
+            if position > 0 and template[position - 1] == "P" and not force:
+                # two pops in a row: often the seventh and the octave of the root
+                other = PAIR_OF.get(last_pop)
+                if swap < 0.6 and other in options:
+                    tone = other
             if last_sound and last_sound[1] is Stroke.THUMB and not force:
                 # a pop close after a thumb note is often the same tone, an octave up
                 octave = OCTAVE_OF[last_sound[2]]
@@ -333,6 +349,12 @@ def bar_hits(
             fret = base + offset
             hits.append(Hit(step, Stroke.POP, string, fret))
         elif char == "x":
-            # a ghost note is muted, so it is played on the string of the last note
-            hits.append(Hit(step, Stroke.GHOST, string, fret))
+            # a ghost note is muted, so it is played on the string of the last note,
+            # but right before or after a pop it is a thumb ghost note on the root
+            before = position > 0 and template[position - 1] == "P"
+            after = position + 1 < len(template) and template[position + 1] == "P"
+            if (before or after) and string not in THUMB_STRINGS:
+                hits.append(Hit(step, Stroke.GHOST, home_string, base))
+            else:
+                hits.append(Hit(step, Stroke.GHOST, string, fret))
     return hits

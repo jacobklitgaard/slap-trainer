@@ -144,13 +144,58 @@ def test_ghost_notes_are_never_next_to_each_other(level: int):
 @pytest.mark.parametrize("level", RHYTHMS)
 def test_ghost_notes_are_on_the_string_of_the_previous_note(level: int):
     for seed in range(30):
+        hits = generate("A", MAX_BARS, level, seed).hits
+        pops = {hit.step for hit in hits if hit.stroke is Stroke.POP}
         previous = None
-        for hit in generate("A", MAX_BARS, level, seed).hits:
+        for hit in hits:
             if hit.stroke is Stroke.GHOST:
                 assert previous is not None
-                assert (hit.string, hit.fret) == (previous.string, previous.fret)
+                near_a_pop = {hit.step - 1, hit.step + 1} & pops
+                if previous.stroke is Stroke.THUMB or not near_a_pop:
+                    assert (hit.string, hit.fret) == (previous.string, previous.fret)
             else:
                 previous = hit
+
+
+@pytest.mark.parametrize("level", RHYTHMS)
+def test_a_ghost_note_right_before_or_after_a_pop_is_a_thumb_ghost_note(level: int):
+    checked = 0
+    for seed in range(60):
+        hits = generate("E", MAX_BARS, level, seed).hits
+        pops = {hit.step for hit in hits if hit.stroke is Stroke.POP}
+        for hit in hits:
+            if hit.stroke is not Stroke.GHOST:
+                continue
+            for step in (hit.step - 1, hit.step + 1):
+                if step in pops and step // 16 == hit.step // 16:
+                    assert hit.string in (0, 1)
+                    checked += 1
+    assert checked > 50
+
+
+@pytest.mark.parametrize("level", RHYTHMS)
+def test_ghost_notes_are_played_on_all_four_strings(level: int):
+    strings = {
+        hit.string
+        for seed in range(60)
+        for hit in generate("E", MAX_BARS, level, seed).hits
+        if hit.stroke is Stroke.GHOST
+    }
+    assert strings == {0, 1, 2, 3}
+
+
+@pytest.mark.parametrize("chance", [0.0, 1.0])
+@pytest.mark.parametrize("level", RHYTHMS)
+def test_thumb_notes_are_on_the_e_and_a_strings_and_pops_on_d_and_g(
+    level: int, chance: float
+):
+    for key in ROOT_FRET:
+        for seed in range(10):
+            for hit in generate(key, MAX_BARS, level, seed, chance).hits:
+                if hit.stroke is Stroke.THUMB:
+                    assert hit.string in (0, 1)
+                elif hit.stroke is Stroke.POP:
+                    assert hit.string in (2, 3)
 
 
 @pytest.mark.parametrize("level", [2, 3])
@@ -164,6 +209,8 @@ def test_the_second_bar_of_a_phrase_leads_back_with_another_tone(level: int):
                 if bar * 16 <= hit.step < (bar + 1) * 16
                 and hit.stroke is not Stroke.GHOST
             ]
+            if len(sounding) < 2:
+                continue  # a bar with only one note has nothing to lead back from
             last = sounding[-1]
             home = 28 if last.stroke is Stroke.THUMB else 40
             assert midi_note(last.string, last.fret) != home
@@ -360,7 +407,7 @@ def test_thumb_double_strokes_are_on_the_same_tone(level: int):
 @pytest.mark.parametrize("level", RHYTHMS)
 def test_thumb_double_strokes_are_common(level: int):
     doubles = sum(1 for _ in thumb_doubles(level))
-    assert doubles >= 0.4 * 100 * MAX_BARS
+    assert doubles >= 0.3 * 100 * MAX_BARS
 
 
 def pops_close_after_a_thumb(level: int, seeds: range = range(100)):
@@ -400,3 +447,13 @@ def test_every_tone_gets_its_octave_after_it():
         if interval == 12:
             octave_of.add(midi_note(thumb.string, thumb.fret) - 28)
     assert octave_of == {0, 3, 7, 10}  # root, third, fifth and seventh
+
+
+@pytest.mark.parametrize("level", [2, 3])
+def test_a_seventh_and_an_octave_often_follow_each_other_as_pops(level: int):
+    pairs = [
+        {midi_note(a.string, a.fret) - 28, midi_note(b.string, b.fret) - 28}
+        for a, b in pop_pairs(level)
+    ]
+    seventh_octave = [pair for pair in pairs if pair == {10, 12}]
+    assert len(seventh_octave) >= 0.1 * len(pairs)

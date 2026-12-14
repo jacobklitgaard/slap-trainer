@@ -4,6 +4,7 @@ from enum import Enum
 STEPS_PER_BAR = 16  # ét trin er en 16-dels node
 OPEN_STRING_MIDI = (28, 33, 38, 43)  # E1, A1, D2, G2 (standardstemning EADG)
 MAX_FRET = 12
+THUMB_STRINGS = (0, 1)  # E and A: the thumb plays here, the pops play on D and G
 
 
 class Stroke(Enum):

@@ -6,7 +6,8 @@ import numpy as np
 import pytest
 
 from bassgen.audio import (
-    GHOST_FILES,
+    GHOST_POP_FILE,
+    GHOST_THUMB_FILE,
     NOTE_NAMES,
     SAMPLE_RATE,
     DrumTrack,
@@ -17,6 +18,7 @@ from bassgen.audio import (
     nearest_sample,
     pitch_shift,
     render,
+    sound_for,
     to_wav_bytes,
 )
 from bassgen.model import Hit, Pattern, Stroke
@@ -30,7 +32,10 @@ def sine(freq: float, seconds: float) -> np.ndarray:
 @pytest.fixture
 def samples() -> Samples:
     return Samples(
-        thumb={28: sine(41, 0.3)}, pop={40: sine(82, 0.2)}, ghost=(sine(200, 0.05),)
+        thumb={28: sine(41, 0.3)},
+        pop={40: sine(82, 0.2)},
+        ghost_thumb=sine(200, 0.05),
+        ghost_pop=sine(300, 0.05),
     )
 
 
@@ -44,12 +49,13 @@ def test_load_samples_reads_all_notes_and_ghosts(tmp_path: Path):
     names = [
         f"{note}_{stroke}.wav" for note in NOTE_NAMES for stroke in ("thumb", "pop")
     ]
-    for name in [*names, *GHOST_FILES]:
+    for name in [*names, GHOST_THUMB_FILE, GHOST_POP_FILE]:
         (tmp_path / name).write_bytes(to_wav_bytes(sine(100, 0.1)))
     loaded = load_samples(tmp_path)
     assert sorted(loaded.thumb) == list(range(28, 41))  # E1 up to E2
     assert sorted(loaded.pop) == list(range(40, 53))
-    assert len(loaded.ghost) == 3
+    assert len(loaded.ghost_thumb) > 0
+    assert len(loaded.ghost_pop) > 0
 
 
 def test_nearest_sample_uses_the_closest_recording_without_shifting():
@@ -173,3 +179,19 @@ def test_pad_adds_sound_without_changing_the_length(samples: Samples):
 def test_pad_does_not_clip(samples: Samples):
     wav = render(Pattern(bars=1, hits=()), 120, samples, metronome=False, pad_root=35)
     assert np.abs(decode(wav)).max() <= 0.91
+
+
+@pytest.mark.parametrize("string", [0, 1])
+def test_a_ghost_note_on_the_e_and_a_strings_sounds_like_a_thumb(
+    samples: Samples, string: int
+):
+    ghost = Hit(0, Stroke.GHOST, string, 0)
+    assert sound_for(ghost, samples) is samples.ghost_thumb
+
+
+@pytest.mark.parametrize("string", [2, 3])
+def test_a_ghost_note_on_the_d_and_g_strings_sounds_like_a_pop(
+    samples: Samples, string: int
+):
+    ghost = Hit(0, Stroke.GHOST, string, 0)
+    assert sound_for(ghost, samples) is samples.ghost_pop
