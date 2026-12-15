@@ -1,7 +1,7 @@
 [project]
 name = "bassgen"
 version = "0.1.0"
-description = "Add your description here"
+description = "Generates slap-bass rhythm patterns with tab and playback, in a Streamlit app."
 readme = "README.md"
 authors = [
     { name = "Jacob Klitgaard", email = "jacobklitgaardhansen@gmail.com" }
@@ -11,9 +11,6 @@ dependencies = [
     "numpy>=2.5.5",
     "streamlit>=1.68.0",
 ]
-
-[project.scripts]
-bassgen = "bassgen:main"
 
 [build-system]
 requires = ["uv_build>=0.12.5,<0.13.0"]
