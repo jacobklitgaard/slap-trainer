@@ -67,7 +67,6 @@ git clone https://github.com/jacobklitgaard/slap-trainer
 cd slap-trainer
 uv run streamlit run src/bassgen/app.py
 ```
-```
 
 ## How it compares to existing tools
 
