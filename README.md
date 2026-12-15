@@ -85,7 +85,7 @@ an answer) by chance, 16th note by 16th note, with different chances per level. 
 draw has to follow rules, for example:
 
 - the first sound of a bar is a note, never a ghost note
-- never two ghost notes in a row
+- never two ghost pops in a row
 - two pops in a row must be different tones
 - a ghost note next to a pop is a thumb ghost note
 - the second bar of a phrase ends on another tone, leading back to the root
