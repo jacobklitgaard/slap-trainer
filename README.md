@@ -46,23 +46,27 @@ seeded random generator, the result is reproducible and testable.
 
 ## Run it
 
+### With Docker (recommended)
+
+You need [Docker](https://docs.docker.com/get-docker/) with Compose.
+
+```bash
+git clone https://github.com/jacobklitgaard/slap-trainer
+cd slap-trainer
+docker compose up --build
+```
+
+Open http://localhost:8501.
+
+### With uv, without Docker
+
 You need [uv](https://docs.astral.sh/uv/).
 
 ```bash
-git clone <repo-url>
-cd <repo-folder>
+git clone https://github.com/jacobklitgaard/slap-trainer
+cd slap-trainer
 uv run streamlit run src/bassgen/app.py
 ```
-
-uv installs the right Python version and all dependencies the first time. Then open
-the address Streamlit prints (usually http://localhost:8501).
-
-## Develop
-
-```bash
-uv run pytest
-uv run ruff check .
-uv run ruff format --check .
 ```
 
 ## How it compares to existing tools
