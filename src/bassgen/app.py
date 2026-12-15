@@ -43,7 +43,6 @@ with st.sidebar:
     pad_on = st.checkbox("Synth pad")
     drums_on = st.checkbox("Drums")
     beat = st.selectbox("Beat", list(DRUM_BEATS), disabled=not drums_on)
-    st.number_input("Seed", min_value=0, max_value=SEED_LIMIT - 1, step=1, key="seed")
     st.button("New pattern", on_click=new_seed)
 
 seed = int(st.session_state.seed)
