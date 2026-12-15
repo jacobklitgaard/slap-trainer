@@ -23,7 +23,6 @@ OCTAVE_OF = {
     "fifth": "high_fifth",
     "seventh": "high_seventh",
 }
-
 # two pops in a row are often these two tones, in either order
 PAIR_OF = {"octave": "seventh", "seventh": "octave"}
 POP_TONES = {
@@ -194,7 +193,7 @@ def roll_bar(rng: random.Random, rhythm: Rhythm) -> str:
         ghost = 0.0 if position % 4 == 0 or not sounding_before else rhythm.ghost
         if kind < pop:
             note = "P"
-        elif kind < pop + ghost and previous != "x":
+        elif kind < pop + ghost:
             note = "x"
         else:
             note = "T"
@@ -210,7 +209,6 @@ def is_valid(bar: str, level: int) -> bool:
     return (
         len(bar) == STEPS_PER_BAR
         and bar.lstrip("-")[:1] in ("T", "P")  # the first sound is not a ghost note
-        and "xx" not in bar  # never two ghost notes in a row
         and (rhythm.pop_pairs or "PP" not in bar)
         # a pop at the end and one at the start would be two pops in a row
         and not (bar[0] == "P" and bar[-1] == "P")
@@ -239,7 +237,7 @@ def make_phrase(rng: random.Random, level: int) -> tuple[str, str]:
 
 
 def vary(template: str, rng: random.Random, amount: float) -> str:
-    """Change a few steps, never two ghost notes next to each other.
+    """Change a few steps: a rest can become a ghost note, and a note can drop out.
 
     Step 0 is never touched, so a bar keeps the same start when it comes round again.
     """
@@ -248,9 +246,8 @@ def vary(template: str, rng: random.Random, amount: float) -> str:
         roll = rng.random()
         char = chars[position]
         if char == "-" and roll < amount / 2:
-            next_char = chars[position + 1] if position + 1 < len(chars) else "-"
             note_before = any(char in "TP" for char in chars[:position])
-            if note_before and chars[position - 1] != "x" and next_char != "x":
+            if note_before:
                 chars[position] = "x"
         elif char in "xTP" and roll < amount / 4:  # a ghost note or a note drops out
             chars[position] = "-"
@@ -350,10 +347,11 @@ def bar_hits(
             hits.append(Hit(step, Stroke.POP, string, fret))
         elif char == "x":
             # a ghost note is muted, so it is played on the string of the last note,
-            # but right before or after a pop it is a thumb ghost note on the root
-            before = position > 0 and template[position - 1] == "P"
-            after = position + 1 < len(template) and template[position + 1] == "P"
-            if (before or after) and string not in THUMB_STRINGS:
+            # but next to a pop or to another ghost note it is a thumb ghost note
+            before = template[position - 1] if position > 0 else "-"
+            after = template[position + 1] if position + 1 < len(template) else "-"
+            thumb_ghost = "P" in (before, after) or "x" in (before, after)
+            if thumb_ghost and string not in THUMB_STRINGS:
                 hits.append(Hit(step, Stroke.GHOST, home_string, base))
             else:
                 hits.append(Hit(step, Stroke.GHOST, string, fret))

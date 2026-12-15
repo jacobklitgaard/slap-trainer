@@ -130,15 +130,24 @@ def test_level_one_is_only_root_and_octave():
                 assert midi_note(hit.string, hit.fret) == 40
 
 
+def ghost_pairs(level: int, seeds: range = range(100)):
+    """Pairs of ghost notes on two 16ths in a row inside one bar."""
+    for seed in seeds:
+        hits = generate("E", MAX_BARS, level, seed).hits
+        ghosts = {hit.step: hit for hit in hits if hit.stroke is Stroke.GHOST}
+        for step, hit in ghosts.items():
+            after = ghosts.get(step + 1)
+            if after is not None and step // 16 == (step + 1) // 16:
+                yield hit, after
+
+
 @pytest.mark.parametrize("level", RHYTHMS)
-def test_ghost_notes_are_never_next_to_each_other(level: int):
-    for seed in range(100):
-        steps = {
-            hit.step
-            for hit in generate("A", MAX_BARS, level, seed).hits
-            if hit.stroke is Stroke.GHOST
-        }
-        assert not any(step + 1 in steps for step in steps)
+def test_two_ghost_notes_in_a_row_do_happen_and_are_thumb_ghost_notes(level: int):
+    pairs = list(ghost_pairs(level))
+    assert pairs
+    for first, second in pairs:
+        assert first.string in (0, 1)
+        assert second.string in (0, 1)
 
 
 @pytest.mark.parametrize("level", RHYTHMS)
@@ -146,12 +155,13 @@ def test_ghost_notes_are_on_the_string_of_the_previous_note(level: int):
     for seed in range(30):
         hits = generate("A", MAX_BARS, level, seed).hits
         pops = {hit.step for hit in hits if hit.stroke is Stroke.POP}
+        ghosts = {hit.step for hit in hits if hit.stroke is Stroke.GHOST}
         previous = None
         for hit in hits:
             if hit.stroke is Stroke.GHOST:
                 assert previous is not None
-                near_a_pop = {hit.step - 1, hit.step + 1} & pops
-                if previous.stroke is Stroke.THUMB or not near_a_pop:
+                near = {hit.step - 1, hit.step + 1} & (pops | ghosts)
+                if previous.stroke is Stroke.THUMB or not near:
                     assert (hit.string, hit.fret) == (previous.string, previous.fret)
             else:
                 previous = hit
@@ -225,13 +235,12 @@ def test_level_three_uses_all_the_tones():
     assert intervals == THUMB_INTERVALS | POP_INTERVALS
 
 
-def test_vary_keeps_length_step_zero_and_never_puts_ghosts_together():
+def test_vary_keeps_the_length_and_step_zero():
     for template in ("T-x-P-x-T---P---", "T--xP-x-T-xTP-x-"):
         for seed in range(200):
             varied = vary(template, random.Random(seed), amount=0.9)
             assert len(varied) == 16
             assert varied[0] == "T"
-            assert "xx" not in varied
 
 
 def test_rejects_unknown_key():
@@ -457,3 +466,4 @@ def test_a_seventh_and_an_octave_often_follow_each_other_as_pops(level: int):
     ]
     seventh_octave = [pair for pair in pairs if pair == {10, 12}]
     assert len(seventh_octave) >= 0.1 * len(pairs)
+    
