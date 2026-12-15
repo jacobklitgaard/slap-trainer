@@ -87,5 +87,6 @@ as readable tab and plays it, all in one place.
 
 ## Credits
 
-- Bass samples: recorded by <your name>
-- Drum samples: <pack name> by <author>, licensed <license> (<link>)
+- **Drum samples** (kick, snare, hi-hat): from Cyclick Samples.
+- **Bass samples** (thumb, pop, ghost notes): recorded by the author.
+- **Synth pad and metronome click**: generated in code (`pad.py`, `audio.py`).
