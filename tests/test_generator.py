@@ -466,4 +466,3 @@ def test_a_seventh_and_an_octave_often_follow_each_other_as_pops(level: int):
     ]
     seventh_octave = [pair for pair in pairs if pair == {10, 12}]
     assert len(seventh_octave) >= 0.1 * len(pairs)
-    
